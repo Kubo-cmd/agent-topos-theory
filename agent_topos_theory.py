@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
 """
-Agent Topos Theory — Intuitionistic logic for incomplete information.
+Agent Topos Theory — a finite Heyting-chain reasoning model.
 
-A topos is a category with enough structure to do mathematics internally.
-Unlike set theory, topos theory uses intuitionistic logic (no excluded middle),
-making it ideal for reasoning under uncertainty.
-
-Key concepts:
-- Subobject classifier Ω: generalized truth values
-- Internal logic: reasoning within the topos
-- Grothendieck topos: category of sheaves
-- Geometric morphisms: maps between toposes
+A topos has an internal intuitionistic logic. This module implements one
+tractable fragment: a linearly ordered Heyting algebra plus finite-set
+cardinality helpers. It does not construct or verify an arbitrary topos.
 
 For agents:
 - Classical logic: true/false (complete information)
@@ -18,9 +12,12 @@ For agents:
 - Topos: mathematical universe for agent reasoning
 """
 
+from __future__ import annotations
+
+import math
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
-import numpy as np
+from numbers import Integral, Real
+from typing import Any
 
 
 @dataclass
@@ -32,23 +29,30 @@ class TruthValue:
     representing partial information.
     """
     value: float  # 0.0 = false, 1.0 = true, intermediate = partial
-    
-    def __and__(self, other: 'TruthValue') -> 'TruthValue':
+
+    def __post_init__(self) -> None:
+        if isinstance(self.value, bool) or not isinstance(self.value, Real):
+            raise TypeError("truth value must be a real number")
+        value = float(self.value)
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            raise ValueError("truth value must be finite and in [0, 1]")
+        self.value = value
+
+    def __and__(self, other: TruthValue) -> TruthValue:
         """Conjunction (meet in lattice)."""
         return TruthValue(min(self.value, other.value))
     
-    def __or__(self, other: 'TruthValue') -> 'TruthValue':
+    def __or__(self, other: TruthValue) -> TruthValue:
         """Disjunction (join in lattice)."""
         return TruthValue(max(self.value, other.value))
     
-    def __invert__(self) -> 'TruthValue':
-        """Negation (pseudo-complement)."""
-        return TruthValue(1.0 - self.value)
+    def __invert__(self) -> TruthValue:
+        """Negation (pseudo-complement) in the linearly ordered lattice."""
+        return self.implies(TruthValue(0.0))
     
-    def implies(self, other: 'TruthValue') -> 'TruthValue':
-        """Implication (Heyting algebra)."""
-        # In intuitionistic logic: a → b = ¬a ∨ b
-        return (~self) | other
+    def implies(self, other: TruthValue) -> TruthValue:
+        """Heyting implication: the greatest x with ``self ∧ x ≤ other``."""
+        return TruthValue(1.0 if self.value <= other.value else other.value)
     
     def __bool__(self) -> bool:
         """Classical truth value (for compatibility)."""
@@ -60,13 +64,13 @@ class TruthValue:
 
 class SubobjectClassifier:
     """
-    The subobject classifier Ω in a topos.
+    API-compatible truth-value algebra named after a subobject classifier.
     
-    In Set, Ω = {True, False}.
-    In a general topos, Ω can be much richer.
+    In Set, Ω = {True, False}. Here Ω is represented by the continuous
+    Heyting chain [0, 1]; ``truth_values`` contains display samples.
     """
     
-    def __init__(self, truth_values: List[TruthValue]):
+    def __init__(self, truth_values: list[TruthValue]):
         self.truth_values = truth_values
         self.true = TruthValue(1.0)
         self.false = TruthValue(0.0)
@@ -82,7 +86,12 @@ class SubobjectClassifier:
         Returns:
             Truth value in the topos
         """
-        return TruthValue(np.clip(confidence, 0.0, 1.0))
+        if isinstance(confidence, bool) or not isinstance(confidence, Real):
+            raise TypeError("confidence must be a real number")
+        confidence = float(confidence)
+        if not math.isfinite(confidence):
+            raise ValueError("confidence must be finite")
+        return TruthValue(min(max(confidence, 0.0), 1.0))
     
     def evaluate_conjunction(self, p: TruthValue, q: TruthValue) -> TruthValue:
         """Evaluate p ∧ q."""
@@ -103,9 +112,18 @@ class SubobjectClassifier:
 
 @dataclass
 class Object:
-    """Object in a topos."""
+    """Named finite-set cardinality descriptor."""
     name: str
     cardinality: int  # Size of the object
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str) or not self.name:
+            raise ValueError("object name must be a non-empty string")
+        if isinstance(self.cardinality, bool) or not isinstance(self.cardinality, Integral):
+            raise TypeError("object cardinality must be an integer")
+        if self.cardinality < 0:
+            raise ValueError("object cardinality must be non-negative")
+        self.cardinality = int(self.cardinality)
     
     def __repr__(self) -> str:
         return f"Object({self.name}, |·|={self.cardinality})"
@@ -113,10 +131,10 @@ class Object:
 
 @dataclass
 class Morphism:
-    """Morphism (arrow) in a topos."""
+    """Explicit dictionary-backed map between object descriptors."""
     source: Object
     target: Object
-    mapping: Dict[Any, Any]
+    mapping: dict[Any, Any]
     
     def apply(self, x: Any) -> Any:
         """Apply morphism to element."""
@@ -128,18 +146,21 @@ class Morphism:
 
 class Topos:
     """
-    A topos: category with enough structure for internal logic.
+    Finite-set helpers paired with a Heyting-chain internal logic.
     
-    Requirements:
+    A full elementary topos would require:
     1. Finite limits (products, pullbacks, terminal object)
     2. Exponentials (function objects)
     3. Subobject classifier Ω
+
+    This compact model exposes corresponding operations but does not verify
+    all category laws or universal properties.
     """
     
     def __init__(self, name: str):
         self.name = name
-        self.objects: Dict[str, Object] = {}
-        self.morphisms: List[Morphism] = []
+        self.objects: dict[str, Object] = {}
+        self.morphisms: list[Morphism] = []
         self.omega = SubobjectClassifier([
             TruthValue(0.0),
             TruthValue(0.25),
@@ -158,7 +179,7 @@ class Topos:
         self,
         source: Object,
         target: Object,
-        mapping: Dict[Any, Any]
+        mapping: dict[Any, Any]
     ) -> Morphism:
         """Add a morphism to the topos."""
         morph = Morphism(source, target, mapping)
@@ -167,7 +188,7 @@ class Topos:
     
     def terminal_object(self) -> Object:
         """
-        Terminal object 1: unique morphism from every object.
+        Return the singleton cardinality descriptor conventionally named 1.
         
         In Set, this is a singleton set {*}.
         """
@@ -177,7 +198,7 @@ class Topos:
     
     def product(self, A: Object, B: Object) -> Object:
         """
-        Product A × B with projections.
+        Return the cardinality descriptor for A × B.
         
         In Set, this is the Cartesian product.
         """
@@ -187,7 +208,7 @@ class Topos:
     
     def exponential(self, B: Object, C: Object) -> Object:
         """
-        Exponential C^B: object of morphisms B → C.
+        Return the cardinality descriptor for the finite function set C^B.
         
         In Set, this is the function space C^B.
         """
@@ -200,31 +221,38 @@ class Topos:
         self,
         f: Morphism,
         g: Morphism
-    ) -> Tuple[Object, Morphism, Morphism]:
+    ) -> tuple[Object, Morphism, Morphism]:
         """
         Pullback of f: A → C and g: B → C.
         
         Returns (P, p1: P → A, p2: P → B) where P = A ×_C B.
         """
-        # Simplified: just create product
-        # Full implementation would compute fiber product
-        P = self.product(f.source, g.source)
-        p1 = self.add_morphism(P, f.source, {})
-        p2 = self.add_morphism(P, g.source, {})
+        if f.target != g.target:
+            raise ValueError("pullback morphisms must have the same target")
+
+        elements = [
+            (a, b)
+            for a, f_value in f.mapping.items()
+            for b, g_value in g.mapping.items()
+            if f_value == g_value
+        ]
+        name = f"{f.source.name}×_{f.target.name}{g.source.name}"
+        P = self.add_object(name, len(elements))
+        p1 = self.add_morphism(P, f.source, {pair: pair[0] for pair in elements})
+        p2 = self.add_morphism(P, g.source, {pair: pair[1] for pair in elements})
         return P, p1, p2
     
     def subobject_classifier(self) -> SubobjectClassifier:
         """Return the subobject classifier Ω."""
         return self.omega
     
-    def internal_logic(self) -> Dict[str, Any]:
+    def internal_logic(self) -> dict[str, Any]:
         """
         Return the internal logic of the topos.
         
         This includes:
         - Truth values (Ω)
         - Logical operations (∧, ∨, →, ¬)
-        - Quantifiers (∀, ∃)
         """
         return {
             "truth_values": self.omega.truth_values,
@@ -238,7 +266,7 @@ class Topos:
 
 class AgentTopos(Topos):
     """
-    A topos for agent reasoning under incomplete information.
+    A reasoning facade for incomplete information.
     
     Unlike classical logic (true/false), agents operate with
     partial truth values representing uncertainty.
@@ -246,7 +274,7 @@ class AgentTopos(Topos):
     
     def __init__(self, name: str = "AgentTopos"):
         super().__init__(name)
-        self.beliefs: Dict[str, TruthValue] = {}
+        self.beliefs: dict[str, TruthValue] = {}
     
     def believe(self, proposition: str, confidence: float):
         """
@@ -256,7 +284,7 @@ class AgentTopos(Topos):
             proposition: The statement to believe
             confidence: Confidence in [0, 1]
         """
-        self.beliefs[proposition] = TruthValue(confidence)
+        self.beliefs[proposition] = self.omega.classify(proposition, confidence)
     
     def query_belief(self, proposition: str) -> TruthValue:
         """Query belief in a proposition."""
@@ -353,7 +381,7 @@ def main():
     print("Excluded middle check:")
     em_holds = topos.check_excluded_middle("obstacle_ahead")
     print(f"  obstacle_ahead ∨ ¬obstacle_ahead = {em_holds}")
-    print(f"  (In intuitionistic logic, this may not hold!)")
+    print("  (In intuitionistic logic, this may not hold!)")
     print()
     
     # Detect uncertainty
@@ -372,11 +400,11 @@ def main():
     print()
     
     print("=" * 70)
-    print("Topos theory provides:")
+    print("This finite reasoning model provides:")
     print("  • Intuitionistic logic for incomplete information")
     print("  • Partial truth values (not just true/false)")
     print("  • Internal logic for agent reasoning")
-    print("  • Mathematical foundation for uncertainty")
+    print("  • Deterministic ordered operations for uncertainty labels")
     print("=" * 70)
 
 

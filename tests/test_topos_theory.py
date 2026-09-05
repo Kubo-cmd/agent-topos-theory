@@ -1,13 +1,14 @@
 """Tests for agent topos theory."""
 
 import pytest
+
 from agent_topos_theory import (
-    TruthValue,
-    SubobjectClassifier,
-    Object,
-    Morphism,
-    Topos,
     AgentTopos,
+    Morphism,
+    Object,
+    SubobjectClassifier,
+    Topos,
+    TruthValue,
 )
 
 
@@ -33,14 +34,34 @@ class TestTruthValue:
     def test_negation(self):
         p = TruthValue(0.7)
         result = ~p
-        assert abs(result.value - 0.3) < 1e-10
+        assert result.value == 0.0
     
     def test_implication(self):
         p = TruthValue(0.8)
         q = TruthValue(0.6)
         result = p.implies(q)
-        # p → q = ¬p ∨ q = 0.2 ∨ 0.6 = 0.6
+        # In a chain, p → q = q when p > q.
         assert result.value == 0.6
+
+    def test_implication_is_top_when_antecedent_below_consequent(self):
+        assert TruthValue(0.2).implies(TruthValue(0.8)) == TruthValue(1.0)
+
+    @pytest.mark.parametrize("a", [0.0, 0.2, 0.5, 1.0])
+    @pytest.mark.parametrize("b", [0.0, 0.3, 0.7, 1.0])
+    @pytest.mark.parametrize("x", [0.0, 0.4, 0.9, 1.0])
+    def test_heyting_residuation(self, a, b, x):
+        left = (TruthValue(a) & TruthValue(x)).value <= b
+        right = x <= TruthValue(a).implies(TruthValue(b)).value
+        assert left == right
+
+    def test_pseudocomplement(self):
+        assert ~TruthValue(0.0) == TruthValue(1.0)
+        assert ~TruthValue(0.4) == TruthValue(0.0)
+
+    @pytest.mark.parametrize("value", [-0.1, 1.1, float("inf"), float("nan")])
+    def test_rejects_invalid_truth_values(self, value):
+        with pytest.raises(ValueError):
+            TruthValue(value)
     
     def test_bool_conversion(self):
         assert bool(TruthValue(0.7)) is True
@@ -68,6 +89,11 @@ class TestSubobjectClassifier:
         omega = SubobjectClassifier([TruthValue(0.0), TruthValue(1.0)])
         tv = omega.classify("test", 1.5)
         assert tv.value == 1.0
+
+    def test_classify_rejects_non_finite_confidence(self):
+        omega = SubobjectClassifier([])
+        with pytest.raises(ValueError):
+            omega.classify("test", float("nan"))
     
     def test_evaluate_conjunction(self):
         omega = SubobjectClassifier([])
@@ -94,7 +120,7 @@ class TestSubobjectClassifier:
         omega = SubobjectClassifier([])
         p = TruthValue(0.6)
         result = omega.evaluate_negation(p)
-        assert result.value == 0.4
+        assert result.value == 0.0
 
 
 class TestObject:
@@ -109,6 +135,21 @@ class TestObject:
         obj = Object("A", 3)
         assert "A" in repr(obj)
         assert "3" in repr(obj)
+
+    @pytest.mark.parametrize("cardinality", [-1, -100])
+    def test_rejects_negative_cardinality(self, cardinality):
+        with pytest.raises(ValueError, match="non-negative"):
+            Object("A", cardinality)
+
+    @pytest.mark.parametrize("cardinality", [True, 1.5, "2"])
+    def test_rejects_non_integer_cardinality(self, cardinality):
+        with pytest.raises(TypeError, match="integer"):
+            Object("A", cardinality)
+
+    @pytest.mark.parametrize("name", ["", None])
+    def test_rejects_invalid_name(self, name):
+        with pytest.raises(ValueError, match="non-empty"):
+            Object(name, 1)
 
 
 class TestMorphism:
@@ -194,10 +235,26 @@ class TestTopos:
         A = topos.add_object("A", 2)
         B = topos.add_object("B", 3)
         C = topos.add_object("C", 4)
-        f = topos.add_morphism(A, C, {})
-        g = topos.add_morphism(B, C, {})
+        f = topos.add_morphism(A, C, {"a0": "c0", "a1": "c1"})
+        g = topos.add_morphism(B, C, {"b0": "c1", "b1": "c0", "b2": "c1"})
         P, p1, p2 = topos.pullback(f, g)
-        assert P.cardinality == 6  # 2 * 3
+        expected = {("a0", "b1"), ("a1", "b0"), ("a1", "b2")}
+        assert P.cardinality == len(expected)
+        assert set(p1.mapping) == expected
+        assert set(p2.mapping) == expected
+        for pair in expected:
+            assert f.apply(p1.apply(pair)) == g.apply(p2.apply(pair))
+
+    def test_pullback_rejects_different_codomain(self):
+        topos = Topos("T")
+        A = topos.add_object("A", 1)
+        B = topos.add_object("B", 1)
+        C = topos.add_object("C", 1)
+        D = topos.add_object("D", 1)
+        f = topos.add_morphism(A, C, {0: 0})
+        g = topos.add_morphism(B, D, {0: 0})
+        with pytest.raises(ValueError, match="same target"):
+            topos.pullback(f, g)
     
     def test_subobject_classifier(self):
         topos = Topos("T")
@@ -256,13 +313,13 @@ class TestAgentTopos:
         topos.believe("p", 0.9)
         topos.believe("q", 0.5)
         result = topos.reason_implication("p", "q")
-        # p → q = ¬p ∨ q = 0.1 ∨ 0.5 = 0.5
+        # In a chain, p → q = q when p > q.
         assert result.value == 0.5
     
     def test_check_excluded_middle_false(self):
         topos = AgentTopos()
         topos.believe("p", 0.7)
-        # p ∨ ¬p = 0.7 ∨ 0.3 = 0.7 ≠ 1.0
+        # The pseudo-complement of every positive value is 0.
         assert topos.check_excluded_middle("p") is False
     
     def test_check_excluded_middle_true(self):
@@ -306,7 +363,7 @@ class TestIntegration:
         assert ab.value == 0.8
         
         # (A ∧ B) → C
-        # 0.8 → 0.7 = 0.2 ∨ 0.7 = 0.7
+        # In a chain, 0.8 → 0.7 = 0.7.
         # But we need to manually compute since we can't store intermediate
         impl = ab.implies(TruthValue(0.7))
         assert impl.value == 0.7
@@ -328,8 +385,8 @@ class TestIntegration:
         topos = AgentTopos("ReasoningAgent")
         
         # Add objects
-        Agent = topos.add_object("Agent", 1)
-        World = topos.add_object("World", 10)
+        topos.add_object("Agent", 1)
+        topos.add_object("World", 10)
         
         # Add beliefs
         topos.believe("world_stable", 0.85)

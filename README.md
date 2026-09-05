@@ -1,12 +1,14 @@
 # Agent Topos Theory
 
-Intuitionistic logic for agent reasoning under incomplete information.
+Finite Heyting-chain logic for agent reasoning under incomplete information.
 
 ## Overview
 
 Classical logic assumes complete information: every proposition is either true or false (law of excluded middle). But agents in the real world operate with uncertainty, partial knowledge, and incomplete data.
 
-**Topos theory** provides a mathematical foundation for reasoning without the excluded middle. Instead of binary {true, false}, we work with a lattice of truth values representing degrees of belief.
+Topos theory motivates reasoning without assuming excluded middle. This project implements a small executable model: the unit interval as a linearly ordered Heyting algebra, together with finite-set cardinality and explicit-map helpers.
+
+This is not a construction or verifier for a general elementary or Grothendieck topos. Confidence values are ordered logical values, not calibrated probabilities. The `Topos` name remains for API compatibility.
 
 ## Core Concepts
 
@@ -18,8 +20,8 @@ Classical logic assumes complete information: every proposition is either true o
 ### Subobject Classifier (Ω)
 The "object of truth values" in a topos. In classical logic, Ω = {true, false}. In our agent topos, Ω contains intermediate truth values representing uncertainty.
 
-### Agent Topos
-A topos where:
+### Agent reasoning facade
+An API-compatible model where:
 - Objects represent agent concepts (beliefs, goals, observations)
 - Morphisms represent relationships and transformations
 - Internal logic uses intuitionistic reasoning
@@ -56,18 +58,19 @@ print(f"Is uncertain: {is_uncertain}")  # True
 ### Truth Value Operations
 - **Conjunction** (∧): `min(p, q)`
 - **Disjunction** (∨): `max(p, q)`
-- **Negation** (¬): `1 - p`
-- **Implication** (→): `max(1-p, q)`
+- **Negation** (¬): `1` when `p = 0`, otherwise `0`
+- **Implication** (→): `1` when `p ≤ q`, otherwise `q`
 
 ### Topos Requirements
 1. **Finite limits**: terminal object, products, pullbacks
 2. **Exponentials**: function objects C^B
 3. **Subobject classifier**: Ω with truth value operations
 
-### Key Properties
-- **Internal logic**: reasoning within the topos
-- **Geometric morphisms**: structure-preserving maps between toposes
-- **Sheaf semantics**: local-to-global reasoning
+The code models the Heyting operations directly. Its object and morphism helpers cover explicit finite mappings but do not prove all topos axioms or universal properties. Pullbacks are computed from the supplied mapping dictionaries.
+
+### Deliberate Limits
+
+The project does not implement geometric morphisms, sheaves, quantifiers, equalizers, concrete product projections, or proofs of universal properties. The finite-map pullback helper returns the matching pairs and their two projections for the supplied dictionaries.
 
 ## Why This Matters
 
@@ -75,7 +78,7 @@ print(f"Is uncertain: {is_uncertain}")  # True
 1. **Uncertainty representation**: explicit confidence levels
 2. **No false certainty**: avoids forcing binary decisions on uncertain data
 3. **Compositional reasoning**: combine uncertain beliefs systematically
-4. **Mathematical rigor**: grounded in category theory
+4. **Testable semantics**: Heyting residuation and pullback commutativity are checked
 
 ### Comparison to Other Approaches
 
@@ -86,7 +89,7 @@ print(f"Is uncertain: {is_uncertain}")  # True
 | Probability | [0, 1] | Always holds | Measure theory |
 | **Topos Theory** | Lattice | May not hold | Category theory |
 
-Topos theory is more general than fuzzy logic and provides richer structure (products, exponentials, pullbacks).
+General topos theory is richer than this model. The implementation deliberately stays within a finite, testable fragment.
 
 ## Examples
 
@@ -109,7 +112,7 @@ agent.believe("goal_reachable", 0.85)
 
 # If path is clear, then goal is reachable
 implication = agent.reason_implication("path_clear", "goal_reachable")
-# implication.value = 0.85
+# implication.value = 1.0 because 0.7 ≤ 0.85
 ```
 
 ### Uncertainty Detection
@@ -127,10 +130,10 @@ if agent.detect_uncertainty("terrain_safe"):
 pytest tests/ -v
 ```
 
-All 45 tests pass, covering:
+The test suite covers:
 - Truth value operations
 - Subobject classifier
-- Topos structure (objects, morphisms, limits)
+- Finite object, map, cardinality, and pullback helpers
 - Agent reasoning (beliefs, conjunction, implication)
 - Excluded middle violations
 - Uncertainty detection
@@ -138,12 +141,12 @@ All 45 tests pass, covering:
 ## Installation
 
 ```bash
-pip install -r requirements.txt
+pip install .
 ```
 
 ## Dependencies
 
-- `numpy` (for numerical operations)
+The runtime uses only the Python standard library.
 
 ## Theoretical Background
 
@@ -172,7 +175,7 @@ This matches agent reasoning: we can't always decide if something is true or fal
 
 A Grothendieck topos is a category of sheaves on a site (category with Grothendieck topology). These are the toposes most relevant to algebraic geometry and provide the foundation for modern mathematics.
 
-Our agent topos is a simplified version focusing on the logical structure.
+This project is a simplified finite model focusing on the logical structure; it must not be treated as a complete Grothendieck-topos implementation.
 
 ## Future Directions
 
